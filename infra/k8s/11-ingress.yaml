@@ -1,0 +1,26 @@
+# Assumes an ingress controller (e.g. nginx-ingress) and cert-manager are
+# already installed in the cluster — standard for GH government hosting,
+# but not something this manifest can install for you.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ggc-api-ingress
+  namespace: ggc-platform
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  tls:
+    - hosts: ["api.gamingcommission.gov.gh"]
+      secretName: ggc-api-tls
+  rules:
+    - host: api.gamingcommission.gov.gh
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ggc-api
+                port: { number: 80 }

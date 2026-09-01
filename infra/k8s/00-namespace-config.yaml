@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ggc-platform
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ggc-api-config
+  namespace: ggc-platform
+data:
+  NODE_ENV: "production"
+  PORT: "4000"
+  PGSSL: "true"
+  PG_POOL_MAX: "20"
+  PUBLIC_BASE_URL: "https://portal.gamingcommission.gov.gh"
+  ALLOWED_ORIGINS: "https://portal.gamingcommission.gov.gh,https://operators.gamingcommission.gov.gh"

@@ -1,0 +1,67 @@
+version: "3.9"
+
+# Local development only. Production runs on Kubernetes (see infra/k8s/)
+# with a managed Postgres instance, not the container below.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ggc_app
+      POSTGRES_PASSWORD: local_dev_only
+      POSTGRES_DB: ggc_platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - ggc_pg_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./database/migrations/002_responsible_gambling.sql:/docker-entrypoint-initdb.d/02_responsible_gambling.sql:ro
+      - ./database/migrations/003_seed_permissions.sql:/docker-entrypoint-initdb.d/03_seed_permissions.sql:ro
+      - ./database/migrations/004_evidence_files.sql:/docker-entrypoint-initdb.d/04_evidence_files.sql:ro
+      - ./database/migrations/005_demo_flag.sql:/docker-entrypoint-initdb.d/05_demo_flag.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/06_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ggc_app -d ggc_platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgres://ggc_app:local_dev_only@postgres:5432/ggc_platform
+      PGSSL: "false"
+      JWT_SECRET: local_dev_jwt_secret_change_me
+      LICENSE_SIGNING_SECRET: local_dev_signing_secret_change_me
+      PUBLIC_BASE_URL: http://localhost:4000
+      ALLOWED_ORIGINS: http://localhost:5173
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_BASE_URL: http://localhost:4000
+    depends_on:
+      - api
+
+  adminer:
+    image: adminer:latest
+    ports:
+      - "8081:8080"
+    depends_on:
+      - postgres
+
+volumes:
+  ggc_pg_data:

@@ -1,0 +1,11 @@
+-- =====================================================================
+-- MIGRATION 004, demo account flag
+-- =====================================================================
+-- A small, explicit escape hatch so seeded demo accounts (see seed.sql)
+-- can log in through the real authentication flow without MFA, while
+-- every real production account still has MFA enforced exactly as
+-- before. This is a visible, documented flag on the row, not a hidden
+-- backdoor, an administrator can see at a glance which accounts are
+-- demo accounts and revoke that status (or delete the accounts outright)
+-- before go-live.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_demo BOOLEAN NOT NULL DEFAULT false;

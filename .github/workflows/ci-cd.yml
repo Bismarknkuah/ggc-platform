@@ -1,0 +1,141 @@
+name: CI/CD — GGC Platform Backend
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ---- Test & typecheck against a real Postgres instance ----------------
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ggc_app
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: ggc_platform_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ggc_app -d ggc_platform_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Load schema + migrations into test database
+        run: |
+          sudo apt-get install -y postgresql-client
+          PGPASSWORD=ci_test_password psql -h localhost -U ggc_app -d ggc_platform_test -f ../database/schema.sql
+          PGPASSWORD=ci_test_password psql -h localhost -U ggc_app -d ggc_platform_test -f ../database/migrations/002_responsible_gambling.sql
+          PGPASSWORD=ci_test_password psql -h localhost -U ggc_app -d ggc_platform_test -f ../database/migrations/003_seed_permissions.sql
+          PGPASSWORD=ci_test_password psql -h localhost -U ggc_app -d ggc_platform_test -f ../database/migrations/004_evidence_files.sql
+          PGPASSWORD=ci_test_password psql -h localhost -U ggc_app -d ggc_platform_test -f ../database/migrations/005_demo_flag.sql
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Run tests
+        env:
+          DATABASE_URL: postgres://ggc_app:ci_test_password@localhost:5432/ggc_platform_test
+          JWT_SECRET: ci_test_jwt_secret
+          LICENSE_SIGNING_SECRET: ci_test_signing_secret
+        # --runInBand: integration tests share one Postgres instance, and the
+        # audit-log test deliberately corrupts a row to test tamper detection —
+        # running test files in parallel against the same DB risks cross-file
+        # interference, so we trade a little speed for determinism here.
+        run: npx jest --runInBand
+
+      - name: Audit dependencies for known vulnerabilities
+        run: npm audit --audit-level=high || true # non-blocking; review manually — see security policy
+
+  # ---- Frontend: typecheck + build (catches breakage against the shared api.ts contract) ----
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        env:
+          VITE_API_BASE_URL: https://placeholder.invalid # build-time only; real value is a Vercel env var
+        run: npm run build
+
+  # ---- Build & push image (main branch only, after tests pass) ----------
+  build-and-push:
+    needs: [test, frontend-build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}/api:${{ github.sha }}
+            ghcr.io/${{ github.repository }}/api:latest
+
+      - name: Build and push jobs image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.jobs
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}/jobs:${{ github.sha }}
+            ghcr.io/${{ github.repository }}/jobs:latest
+
+  # ---- Deploy: intentionally a manual/approval gate, not automatic -------
+  # A national regulatory platform handling licensing decisions and AML data
+  # should not auto-deploy to production on every merge without a human
+  # approval step. Wire this job to your actual cluster once environments
+  # and approvers are decided — left as a placeholder on purpose.
+  deploy-staging:
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    steps:
+      - name: Deploy to staging
+        run: echo "Wire this step to kubectl/helm against the staging cluster once infra exists."

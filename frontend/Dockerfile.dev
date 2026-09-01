@@ -1,0 +1,11 @@
+# Development-only Dockerfile — runs the Vite dev server with hot reload.
+# Production frontend deploys go through Vercel (see vercel.json and
+# docs/DEPLOY_GITHUB_VERCEL_RAILWAY.md), which builds the static bundle
+# directly rather than running this container.
+FROM node:20-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+EXPOSE 5173
+CMD ["npm", "run", "dev", "--", "--host"]

@@ -1,0 +1,43 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ggc-nightly-rollup
+  namespace: ggc-platform
+spec:
+  schedule: "0 1 * * *"   # 01:00 daily — after midnight, before business hours
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: nightly-rollup
+              image: ghcr.io/OWNER/ggc-platform/jobs:latest
+              args: ["dist/jobs/nightlyRollup.js"]
+              envFrom:
+                - configMapRef: { name: ggc-api-config }
+                - secretRef: { name: ggc-api-secrets }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ggc-responsible-gambling-rollup
+  namespace: ggc-platform
+spec:
+  schedule: "30 1 * * *"  # 01:30 — after the nightly rollup it depends on
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: responsible-gambling-rollup
+              image: ghcr.io/OWNER/ggc-platform/jobs:latest
+              args: ["dist/jobs/responsibleGamblingRollup.js"]
+              envFrom:
+                - configMapRef: { name: ggc-api-config }
+                - secretRef: { name: ggc-api-secrets }
